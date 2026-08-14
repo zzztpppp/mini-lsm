@@ -298,7 +298,20 @@ impl LsmStorageInner {
 
     /// Get a key from the storage. In day 7, this can be further optimized by using a bloom filter.
     pub fn get(&self, _key: &[u8]) -> Result<Option<Bytes>> {
-        unimplemented!()
+        let guard = self.state.read();
+        let result = guard.memtable.get(_key);
+        if let Some(x) = result {
+            return Ok(if !x.is_empty() { Some(x) } else { None });
+        };
+
+        let mut result: Option<Bytes> = None;
+        for table in &guard.imm_memtables {
+            result = table.get(_key);
+            if result.is_some() {
+                break;
+            }
+        }
+        Ok(result.filter(|r| !r.is_empty()))
     }
 
     /// Write a batch of data into the storage. Implement in week 2 day 7.
@@ -308,12 +321,30 @@ impl LsmStorageInner {
 
     /// Put a key-value pair into the storage by writing into the current memtable.
     pub fn put(&self, _key: &[u8], _value: &[u8]) -> Result<()> {
-        unimplemented!()
+        self.state.write().memtable.put(_key, _value)?;
+        self.try_freeze()?;
+        Ok(())
+    }
+
+    fn try_freeze(&self) -> Result<()> {
+        let memtable_size = self.state.read().memtable.approximate_size();
+        if memtable_size >= self.options.target_sst_size {
+            // We can hold the write-lock to achieve the same correctness, though, it prevent other
+            // threads access the table while freezing.
+            let guard = self.state_lock.lock();
+            // Double check to prevent TOCTOU problem
+            if self.state.read().memtable.approximate_size() > self.options.target_sst_size {
+                self.force_freeze_memtable(&guard)?;
+            }
+        }
+        Ok(())
     }
 
     /// Remove a key from the storage by writing an empty value.
     pub fn delete(&self, _key: &[u8]) -> Result<()> {
-        unimplemented!()
+        self.state.write().memtable.put(_key, &[])?;
+        self.try_freeze()?;
+        Ok(())
     }
 
     pub(crate) fn path_of_sst_static(path: impl AsRef<Path>, id: usize) -> PathBuf {
@@ -338,7 +369,16 @@ impl LsmStorageInner {
 
     /// Force freeze the current memtable to an immutable memtable
     pub fn force_freeze_memtable(&self, _state_lock_observer: &MutexGuard<'_, ()>) -> Result<()> {
-        unimplemented!()
+        let id = self.next_sst_id();
+        let mem_table = Arc::new(MemTable::create(id));
+        {
+            let mut guard = self.state.write();
+            let mut snapshot = guard.as_ref().clone();
+            let old_table = std::mem::replace(&mut snapshot.memtable, mem_table);
+            snapshot.imm_memtables.insert(0, old_table);
+            *guard = Arc::new(snapshot);
+        }
+        Ok(())
     }
 
     /// Force flush the earliest-created immutable memtable to disk
@@ -350,7 +390,7 @@ impl LsmStorageInner {
         // no-op
         Ok(())
     }
-
+    //
     /// Create an iterator over a range of keys.
     pub fn scan(
         &self,

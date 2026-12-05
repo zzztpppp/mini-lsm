@@ -131,7 +131,21 @@ impl MemTable {
 
     /// Get an iterator over a range of keys.
     pub fn scan(&self, _lower: Bound<&[u8]>, _upper: Bound<&[u8]>) -> MemTableIterator {
-        unimplemented!()
+        let (lower, upper) = (map_bound(_lower), map_bound(_upper));
+        let lower_exclude =  match lower {
+           Bound::Included(bytes) => Bound::Excluded(bytes),
+           _ => unreachable!(),
+        };
+        let first_entry = self.map.lower_bound(_lower);
+        let (key, val ) = match first_entry {
+            Some(entry) => {(entry.key().clone(), entry.value().clone())},
+            None => (Bytes::new(), Bytes::new())
+        };
+        MemTableIteratorBuilder{
+            map: self.map.clone(),
+            iter_builder: |map| map.range((lower_exclude, upper)),
+            item: (key, val),
+        }.build()
     }
 
     /// Flush the mem-table to SSTable. Implement in week 1 day 6.
@@ -185,10 +199,19 @@ impl StorageIterator for MemTableIterator {
     }
 
     fn is_valid(&self) -> bool {
-        unimplemented!()
+        // Assuming key is not empty
+        self.borrow_item().0.len() > 0
     }
 
     fn next(&mut self) -> Result<()> {
-        unimplemented!()
+        let next_item = self.with_iter_mut(
+            |iter| {
+                 iter.next().map(|entry| {(entry.key().clone(), entry.value().clone())})
+            }
+        );
+        match next_item {
+            Some((x, y)) => {self.with_item_mut(|item| {*item = (x, y)}); Ok(())}
+            None => {self.with_item_mut(|item|{*item = (Bytes::new(), Bytes::new());}); Ok(())}
+        }
     }
 }

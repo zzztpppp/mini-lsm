@@ -59,7 +59,16 @@ pub struct MergeIterator<I: StorageIterator> {
 
 impl<I: StorageIterator> MergeIterator<I> {
     pub fn create(iters: Vec<Box<I>>) -> Self {
-        unimplemented!()
+        let mut iter = Self {
+            iters: iters
+                .into_iter()
+                .enumerate()
+                .map(|(i, it)| HeapWrapper(i, it))
+                .collect(),
+            current: None,
+        };
+        iter.current = iter.iters.pop();
+        iter
     }
 }
 
@@ -77,7 +86,7 @@ impl<I: 'static + for<'a> StorageIterator<KeyType<'a> = KeySlice<'a>>> StorageIt
     }
 
     fn is_valid(&self) -> bool {
-        unimplemented!()
+        !self.current.is_none()
     }
 
     fn next(&mut self) -> Result<()> {

@@ -17,6 +17,7 @@
 
 use std::cmp::{self};
 use std::collections::BinaryHeap;
+use std::collections::binary_heap::PeekMut;
 
 use anyhow::Result;
 
@@ -78,11 +79,15 @@ impl<I: 'static + for<'a> StorageIterator<KeyType<'a> = KeySlice<'a>>> StorageIt
     type KeyType<'a> = KeySlice<'a>;
 
     fn key(&self) -> KeySlice<'_> {
-        unimplemented!()
+        self.current.as_ref().expect("Iterator is invalid!").1.key()
     }
 
     fn value(&self) -> &[u8] {
-        unimplemented!()
+        self.current
+            .as_ref()
+            .expect("Iterator is invalid!")
+            .1
+            .value()
     }
 
     fn is_valid(&self) -> bool {
@@ -90,6 +95,23 @@ impl<I: 'static + for<'a> StorageIterator<KeyType<'a> = KeySlice<'a>>> StorageIt
     }
 
     fn next(&mut self) -> Result<()> {
-        unimplemented!()
+        let current_key = self.current.as_ref().expect("Iterator is invalid!").1.key();
+        let mut result = Ok(());
+        while let Some(mut top) = self.iters.peek_mut() {
+            let next_result = top.1.next();
+            match next_result {
+                Ok(_) => {}
+                Err(err) => {
+                    PeekMut::pop(top);
+                    result = Err(err);
+                    break;
+                }
+            }
+            // A new key
+            if top.1.key() != current_key {
+                self.current = Some(PeekMut::pop(top));
+            }
+        }
+        result
     }
 }

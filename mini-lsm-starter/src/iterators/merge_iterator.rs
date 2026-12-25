@@ -95,8 +95,16 @@ impl<I: 'static + for<'a> StorageIterator<KeyType<'a> = KeySlice<'a>>> StorageIt
     }
 
     fn next(&mut self) -> Result<()> {
-        let current_key = self.current.as_ref().expect("Iterator is invalid!").1.key();
+        let mut current = Option::take(&mut self.current).unwrap();
+        let current_key = current.1.key().to_key_vec();
+        match current.1.next() {
+            Ok(_) => {}
+            Err(err) => return Err(err),
+        }
+        self.iters.push(current);
+
         let mut result = Ok(());
+        let mut next_current: Option<HeapWrapper<I>> = None;
         while let Some(mut top) = self.iters.peek_mut() {
             let next_result = top.1.next();
             match next_result {
@@ -108,10 +116,12 @@ impl<I: 'static + for<'a> StorageIterator<KeyType<'a> = KeySlice<'a>>> StorageIt
                 }
             }
             // A new key
-            if top.1.key() != current_key {
-                self.current = Some(PeekMut::pop(top));
+            if top.1.key() != current_key.as_key_slice() {
+                next_current = Some(PeekMut::pop(top));
+                break;
             }
         }
+        self.current = next_current;
         result
     }
 }
